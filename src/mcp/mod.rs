@@ -82,7 +82,8 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "The user's todo, as `deck todo` shows it. todo_list first; todo_status for \
 what Linear, Slack, GitHub and Claude sessions say about an item now. Plan runs with schedule_add \
-(they run while `deck todo` is open). Change the todo only when the user asked for it.";
+(they run while `deck todo` is open). Change the todo only when the user asked for it, \
+or as the note at the start of the conversation says.";
 
 fn params<T: DeserializeOwned + Default>(raw: &Option<Box<RawValue>>) -> Result<T, RpcError> {
     match raw {

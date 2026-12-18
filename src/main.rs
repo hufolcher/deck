@@ -17,6 +17,7 @@ mod mcp;
 mod menu;
 mod ping;
 mod schedule;
+mod session_start;
 mod snapshot;
 mod ui;
 
@@ -33,13 +34,14 @@ fn main() -> std::io::Result<()> {
         Some("todo") => {}
         Some("claude") => std::process::exit(claude::run(std::env::args().skip(2).collect())?),
         Some("mcp") => return mcp::serve(),
+        Some("session-start") => return session_start::run(),
         Some("--version") => {
             println!("deck {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         _ => {
             println!(
-                "deck todo     the daily todo and the team's day in this terminal\ndeck claude   Claude Code with panels: session, changed files, pull requests\ndeck mcp      MCP server on stdio, for Claude\n\n? in deck todo lists its keys; ctrl+] in deck claude opens its dialog."
+                "deck todo     the daily todo and the team's day in this terminal\ndeck claude   Claude Code with panels: session, changed files, pull requests\ndeck mcp      MCP server on stdio, for Claude\ndeck session-start   Claude Code hook: puts each new conversation on the todo\n\n? in deck todo lists its keys; ctrl+] in deck claude opens its dialog."
             );
             return Ok(());
         }

@@ -10,7 +10,6 @@ mod todo;
 use crate::app::{App, View};
 use crate::jobs::Kind;
 use crate::keymap::Action;
-use crate::snapshot::BUCKETS;
 use chrono::Local;
 use ratatui::{
     Frame,
@@ -139,13 +138,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let mut left = vec![
         format!(" {day} ").bold(),
         "· ".fg(MUTED),
-        format!("{} now", open(BUCKETS[0].0)).fg(RED),
-        format!(
-            " · {} today · {} later",
-            open(BUCKETS[1].0),
-            open(BUCKETS[2].0)
-        )
-        .fg(MUTED),
+        format!("{} now", open("now")).fg(RED),
+        format!(" · {} today · {} later", open("today"), open("later")).fg(MUTED),
     ];
     if done > 0 {
         left.push(format!(" · {done} done").fg(DONE));
