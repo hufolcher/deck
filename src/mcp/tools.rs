@@ -179,7 +179,8 @@ fn schema(properties: Value, required: &[&str]) -> Value {
 
 pub fn list() -> Listing {
     let key = json!({ "type": "string", "description": "the item's key, e.g. ACME-12 or a slug" });
-    let bucket = json!({ "type": "string", "enum": ["now", "today", "later"] });
+    let bucket = json!({ "type": "string", "enum": ["now", "today", "mine", "later"],
+        "description": "mine: a subject the user started outside the todo" });
     let tool = |name, description, input_schema| Tool {
         name,
         description,

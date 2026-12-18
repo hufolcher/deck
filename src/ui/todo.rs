@@ -3,7 +3,7 @@
 use super::status;
 use super::{ACCENT, AMBER, DONE, GREEN, MUTED, RED, SELECTED_BG, panel};
 use crate::app::App;
-use crate::snapshot::BUCKETS;
+use crate::snapshot::{BUCKETS, MINE};
 use chrono::Local;
 use ratatui::{
     Frame,
@@ -83,6 +83,7 @@ pub fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
         let color = match bucket {
             "now" => RED,
             "today" => AMBER,
+            MINE => ACCENT,
             _ => MUTED,
         };
         rows.push((Line::from(format!(" {title}").fg(color).bold()), None));

@@ -378,6 +378,16 @@ check "mcp: no such item, no link" grep -q "ERROR no item nowhere in the todo" <
 world "w['claude']['sessions'].append({'kind': 'interactive', 'pid': 1, 'sessionId': 'b9b9c9d9-0000', 'name': 'own chat', 'cwd': '/w', 'startedAt': 1, 'status': 'busy'})"
 check "mcp: the open app shows the link" bash -c "for i in \$(seq 150); do $T capture-pane -p -t e2e:0 | grep -q 'mcp-item.*⚙' && exit 0; sleep 0.1; done; exit 1"
 check "mcp: settings written to the config" grep -q '^ping = "bell"' "$HOME/.config/deck/config.toml"
+
+# 12b. A conversation starts: it learns the open items, adds its own subject and
+# links itself; the next refresh, which knows nothing of it, keeps it.
+hook() { echo "{\"session_id\": \"$1\", \"source\": \"startup\"}" | CLAUDE_CODE_ENTRYPOINT="${2:-cli}" "$BIN" session-start; }
+check "hook: a new conversation gets the open items" grep -q "^- ACME-1: Acme: answer the feed question" <<< "$(hook c7c7c7c7-0000)"
+check "hook: a headless run gets nothing" test -z "$(hook c7c7c7c7-0000 sdk-cli)"
+check "hook: nor does a conversation already on an item" test -z "$(hook b9b9c9d9-0000)"
+mcp 'todo_add {"key": "own-subject", "line": "Tidy the export script", "bucket": "mine"}' 'todo_link {"key": "own-subject", "session_id": "c7c7c7c7-0000"}' | sed 's/^/     mcp> /'
+check "its subject is under Started by me" wait_for "STARTED BY ME" 5
+check "hook: silent once linked" test -z "$(hook c7c7c7c7-0000)"
 refreshes_before=$(grep -c '"-p", "/daily-todo' "$EMULATOR_LOG" || true)
 soon=$(python3 -I -c "import datetime; print((datetime.datetime.now().astimezone() + datetime.timedelta(seconds=3)).isoformat(timespec='seconds'))")
 answers=$(mcp "schedule_add {\"at\": \"$soon\", \"job\": \"refresh\", \"note\": \"e2e\"}" 'schedule_list {}')
@@ -385,6 +395,8 @@ echo "$answers" | sed 's/^/     mcp> /'
 check "mcp: planned run listed" grep -q "refresh e2e" <<< "$answers"
 check "mcp: the app runs it when due" wait_for "planned refresh started" 10
 check "mcp: through the todo skill" bash -c "sleep 1; [ \$(grep -c '\"-p\", \"/daily-todo' '$EMULATOR_LOG') -gt $refreshes_before ]"
+check "a refresh keeps the subject I started" wait_for "Tidy the export script" 5
+check "and the refresh did rewrite the list" gone "Added by Claude" 5
 check "mcp: a one-off leaves the schedule" grep -q "Nothing planned." <<< "$(mcp 'schedule_list {}')"
 
 key k

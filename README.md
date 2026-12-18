@@ -9,6 +9,8 @@ Terminal apps around Claude Code.
 - `deck claude [claude args…]`: Claude Code itself, with panels beside it
   (below).
 - `deck mcp`: an MCP server, so Claude manages that todo.
+- `deck session-start`: a Claude Code hook that puts what you work on, started
+  from the todo or not, on it.
 
 Everything below is about `deck todo` unless it says otherwise.
 
@@ -46,11 +48,13 @@ Everything below is about `deck todo` unless it says otherwise.
   session stops before anything outward and says what waits on you, and you get
   a desktop notification (`ping`) when it does. The command that opens the
   session goes to the clipboard: deck never opens a window or pane itself.
-- **Work that did not start from the todo.** "Link a running conversation" in
-  the item's actions lists the open ones and puts the one you pick on the item:
-  its badge and actions are then those of a session deck started. From inside a
-  conversation, ask Claude to link it (`todo_link`). A conversation is on one
-  item; linking it again moves it.
+- **Work that did not start from the todo.** With the `session-start` hook
+  (below), a new conversation knows the open items: when your subject looks like
+  one of them Claude asks to link it, else it adds it under **Started by me**,
+  linked. A linked conversation gives the item the badge and actions of a
+  session deck started. By hand: "Link a running conversation" in the item's
+  actions. A conversation is on one item; linking it again moves it. A refresh
+  never drops an open item of Started by me.
 - **Claude manages the todo** through the built-in MCP server (below): it can
   add, close and move items, start work, change settings and plan its own
   runs.
@@ -83,6 +87,13 @@ ends with Claude, with its exit code.
 ```
 cargo install --locked --git https://github.com/hufolcher/deck
 claude mcp add --scope user deck -- deck mcp
+```
+
+The hook, in `~/.claude/settings.json`:
+
+```json
+{ "hooks": { "SessionStart": [{ "matcher": "startup|resume|clear",
+  "hooks": [{ "type": "command", "command": "deck session-start", "timeout": 5 }] }] } }
 ```
 
 ## Connectors

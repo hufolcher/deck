@@ -159,6 +159,19 @@ pub fn short_id(session_id: &str) -> &str {
     session_id.split('-').next().unwrap_or(session_id)
 }
 
+/// Whether a session's name has the item's key, or one of its tickets, in it.
+pub fn named_after(name: &str, item: &Item) -> bool {
+    let mut keys = ticket_ids(&item.key);
+    keys.push(item.key.clone());
+    keys.extend(
+        item.asks_of("linear")
+            .iter()
+            .flat_map(|text| ticket_ids(text)),
+    );
+    name.split(|ch: char| !(ch.is_alphanumeric() || ch == '-'))
+        .any(|word| keys.iter().any(|key| key.eq_ignore_ascii_case(word)))
+}
+
 impl Session {
     /// Whether the session is about this item: started for it by this app,
     /// linked to it, or named after its key or one of its tickets.
@@ -167,16 +180,7 @@ impl Session {
         if started.ids(&item.key).any(|id| id == short_id) {
             return true;
         }
-        let mut keys = ticket_ids(&item.key);
-        keys.push(item.key.clone());
-        keys.extend(
-            item.asks_of("linear")
-                .iter()
-                .flat_map(|text| ticket_ids(text)),
-        );
-        self.name
-            .split(|ch: char| !(ch.is_alphanumeric() || ch == '-'))
-            .any(|word| keys.iter().any(|key| key.eq_ignore_ascii_case(word)))
+        named_after(&self.name, item)
     }
 
     pub fn handoff(&self, claude: &str) -> Handoff {
@@ -239,6 +243,11 @@ impl Started {
         self.add(key, short_id);
     }
 
+    /// Whether the conversation is on any item.
+    pub fn knows(&self, short_id: &str) -> bool {
+        self.by_key.values().flatten().any(|id| id == short_id)
+    }
+
     fn ids<'a>(&'a self, key: &str) -> impl Iterator<Item = &'a String> {
         self.by_key.get(key).into_iter().flatten()
     }
@@ -248,6 +257,7 @@ impl Started {
 #[serde(rename_all = "camelCase")]
 struct SessionFile {
     session_id: Option<String>,
+    name: Option<String>,
     tmux: Option<String>,
 }
 
@@ -255,6 +265,19 @@ struct SessionFile {
 fn session_file(home: &Path, pid: u32) -> Option<SessionFile> {
     let path = home.join(format!(".claude/sessions/{pid}.json"));
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The name a running conversation is registered under.
+pub fn registered_name(home: &Path, session_id: &str) -> Option<String> {
+    std::fs::read_dir(home.join(".claude/sessions"))
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let text = std::fs::read_to_string(entry.path()).ok()?;
+            serde_json::from_str::<SessionFile>(&text).ok()
+        })
+        .find(|file| file.session_id.as_deref() == Some(session_id))?
+        .name
 }
 
 /// The conversation that started this process: Claude Code is the parent of
@@ -600,9 +623,14 @@ mod tests {
                 ".claude/sessions/{}.json",
                 std::os::unix::process::parent_id()
             )),
-            json!({ "sessionId": "a8b8-1" }).to_string(),
+            json!({ "sessionId": "a8b8-1", "name": "export chat" }).to_string(),
         )
         .unwrap();
+        assert_eq!(
+            registered_name(&home, "a8b8-1").as_deref(),
+            Some("export chat")
+        );
+        assert_eq!(registered_name(&home, "other"), None);
         assert_eq!(calling_session(&home).as_deref(), Some("a8b8-1"));
     }
 

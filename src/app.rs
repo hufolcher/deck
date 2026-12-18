@@ -242,7 +242,17 @@ impl App {
                 .follow
                 .take()
                 .or_else(|| self.item().map(|item| item.key.clone()));
-            self.snapshot = snapshot::load().unwrap_or_default();
+            let rewritten = snapshot::load().unwrap_or_default();
+            // Only a refresh changes `at`; deck's own edits keep it.
+            let refreshed = rewritten.at != self.snapshot.at;
+            let previous = std::mem::replace(&mut self.snapshot, rewritten);
+            if refreshed {
+                match snapshot::keep_mine(&previous, &self.snapshot) {
+                    Ok(0) => {}
+                    Ok(_) => self.snapshot = snapshot::load().unwrap_or_default(),
+                    Err(error) => self.notify(format!("your subjects not kept: {error}"), true),
+                }
+            }
             self.order = self.snapshot.display_order();
             self.selected = selected_key
                 .and_then(|key| {

@@ -7,9 +7,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::path::PathBuf;
 
-pub const BUCKETS: [(&str, &str); 3] = [
+/// The bucket of the subjects you started yourself, outside the todo.
+pub const MINE: &str = "mine";
+
+pub const BUCKETS: [(&str, &str); 4] = [
     ("now", "NOW"),
     ("today", "TODAY"),
+    (MINE, "STARTED BY ME"),
     ("later", "WHEN THERE IS TIME"),
 ];
 
@@ -445,6 +449,22 @@ pub fn set_done(key: &str, done: Option<&str>) -> Result<(), EditError> {
             done.map_or(Value::Null, |text| serde_json::json!({ "text": text }));
         Ok(())
     })
+}
+
+/// A refresh rewrites the whole file: subjects you started that it left out,
+/// or that came in while it ran, go back in. `previous` is what deck last saw.
+pub fn keep_mine(previous: &Snapshot, rewritten: &Snapshot) -> Result<usize, EditError> {
+    let lost: Vec<&Item> = previous
+        .items
+        .iter()
+        .filter(|item| item.bucket == MINE && item.done_text().is_none())
+        .filter(|item| !rewritten.items.iter().any(|kept| kept.key == item.key))
+        .collect();
+    for item in &lost {
+        let added_at = item.added_at.as_deref().unwrap_or_default();
+        add_item(&item.key, MINE, &item.line, &item.links, added_at)?;
+    }
+    Ok(lost.len())
 }
 
 pub fn move_item(key: &str, bucket: &str) -> Result<(), EditError> {
