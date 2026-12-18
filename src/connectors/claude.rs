@@ -79,6 +79,11 @@ impl State {
     pub fn active(self) -> bool {
         matches!(self, State::Working | State::Blocked | State::Busy)
     }
+
+    /// Still open, whether or not a turn is running.
+    pub fn open(self) -> bool {
+        !matches!(self, State::Done | State::Stopped)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,11 +154,16 @@ impl Handoff {
     }
 }
 
+/// The first block of a session id, what `claude attach` takes.
+pub fn short_id(session_id: &str) -> &str {
+    session_id.split('-').next().unwrap_or(session_id)
+}
+
 impl Session {
-    /// Whether the session is about this item: started for it by this app, or
-    /// named after its key or one of its tickets.
+    /// Whether the session is about this item: started for it by this app,
+    /// linked to it, or named after its key or one of its tickets.
     pub fn concerns(&self, item: &Item, started: &Started) -> bool {
-        let short_id = self.session_id.split('-').next().unwrap_or("");
+        let short_id = short_id(&self.session_id);
         if started.ids(&item.key).any(|id| id == short_id) {
             return true;
         }
@@ -184,8 +194,8 @@ impl Session {
     }
 }
 
-/// Sessions this app started, by item key; kept in the cache so a restart
-/// still knows them.
+/// Sessions this app started or you linked, by item key; kept in the cache so
+/// a restart still knows them.
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Started {
     #[serde(flatten)]
@@ -219,14 +229,38 @@ impl Started {
             .push(short_id.to_string());
     }
 
+    /// Puts a conversation on this item, and off any other: linking it again
+    /// is how a wrong link is corrected.
+    pub fn link(&mut self, key: &str, short_id: &str) {
+        self.by_key.retain(|_, ids| {
+            ids.retain(|id| id != short_id);
+            !ids.is_empty()
+        });
+        self.add(key, short_id);
+    }
+
     fn ids<'a>(&'a self, key: &str) -> impl Iterator<Item = &'a String> {
         self.by_key.get(key).into_iter().flatten()
     }
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SessionFile {
+    session_id: Option<String>,
     tmux: Option<String>,
+}
+
+/// What Claude Code registers about the session running as `pid`.
+fn session_file(home: &Path, pid: u32) -> Option<SessionFile> {
+    let path = home.join(format!(".claude/sessions/{pid}.json"));
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The conversation that started this process: Claude Code is the parent of
+/// its MCP servers.
+pub fn calling_session(home: &Path) -> Option<String> {
+    session_file(home, std::os::unix::process::parent_id())?.session_id
 }
 
 pub struct Claude<S: Shell> {
@@ -255,9 +289,7 @@ impl<S: Shell> Claude<S> {
 
     /// The tmux pane an interactive session reported in ~/.claude/sessions/<pid>.json.
     fn pane(&self, pid: u32) -> Option<String> {
-        let path = self.home.join(format!(".claude/sessions/{pid}.json"));
-        let file: SessionFile = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-        file.tmux
+        session_file(&self.home, pid)?.tmux
     }
 
     fn session(&self, entry: Entry) -> Option<Session> {
@@ -532,6 +564,46 @@ mod tests {
             Started::load(Path::new("/nonexistent/x.json")),
             Started::default()
         );
+    }
+
+    #[test]
+    fn a_linked_conversation_is_on_one_item() {
+        let fake = Fake::default().answer("agents", &listing());
+        let sessions = Claude::new(&fake, "claude", std::env::temp_dir())
+            .sessions()
+            .unwrap();
+        let old = sessions
+            .iter()
+            .find(|session| session.name == "old")
+            .unwrap();
+        let (feed, export) = (item("feed-check", "Feed"), item("export", "Export"));
+        let mut started = Started::default();
+        started.add("feed-check", "0d802d74");
+        started.link("feed-check", short_id(&old.session_id));
+        assert!(old.concerns(&feed, &started) && !old.concerns(&export, &started));
+        started.link("export", short_id(&old.session_id));
+        assert!(!old.concerns(&feed, &started) && old.concerns(&export, &started));
+        assert_eq!(started.ids("feed-check").collect::<Vec<_>>(), ["0d802d74"]);
+        // The last conversation leaves: so does the key.
+        started.link("export", "0d802d74");
+        assert_eq!(started.ids("feed-check").count(), 0);
+        assert!(!started.by_key.contains_key("feed-check"));
+    }
+
+    #[test]
+    fn the_caller_is_the_session_of_the_parent_process() {
+        let home = std::env::temp_dir().join(format!("deck-caller-{}", std::process::id()));
+        assert_eq!(calling_session(&home), None);
+        std::fs::create_dir_all(home.join(".claude/sessions")).unwrap();
+        std::fs::write(
+            home.join(format!(
+                ".claude/sessions/{}.json",
+                std::os::unix::process::parent_id()
+            )),
+            json!({ "sessionId": "a8b8-1" }).to_string(),
+        )
+        .unwrap();
+        assert_eq!(calling_session(&home).as_deref(), Some("a8b8-1"));
     }
 
     #[test]

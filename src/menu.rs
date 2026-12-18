@@ -1,7 +1,7 @@
 //! The item's actions in one dialog, what ⏎ opens: each link, Claude, a ticket.
 //! Arrows and ⏎, or the number, or a click; esc closes.
 
-use crate::connectors::claude::Session;
+use crate::connectors::claude::{Session, short_id};
 use crate::snapshot::Item;
 use crate::ui::status;
 use chrono::{DateTime, Local};
@@ -14,6 +14,10 @@ pub enum Choice {
     Work,
     /// Copy the command that opens the item's Claude session.
     TakeOver { state: String },
+    /// Choose a running conversation for the item.
+    Link,
+    /// Put this conversation on the item.
+    LinkTo { short_id: String, label: String },
     /// Draft a Linear ticket for an item without one.
     Ticket,
 }
@@ -26,6 +30,8 @@ impl Choice {
             Choice::TakeOver { state } => {
                 format!("Copy the command to open Claude's session · {state}")
             }
+            Choice::Link => "Link a running conversation to it".into(),
+            Choice::LinkTo { label, .. } => label.clone(),
             Choice::Ticket => "Draft a Linear ticket for it".into(),
         }
     }
@@ -39,7 +45,13 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub fn for_item(item: &Item, session: Option<&Session>, now: DateTime<Local>) -> Menu {
+    /// `linkable`: conversations are open that are not on the item yet.
+    pub fn for_item(
+        item: &Item,
+        session: Option<&Session>,
+        linkable: bool,
+        now: DateTime<Local>,
+    ) -> Menu {
         let mut choices: Vec<Choice> = item
             .all_links()
             .into_iter()
@@ -55,11 +67,38 @@ impl Menu {
             },
             None => Choice::Work,
         });
+        if linkable {
+            choices.push(Choice::Link);
+        }
         if !item.has_ticket() {
             choices.push(Choice::Ticket);
         }
         Menu {
             key: item.key.clone(),
+            choices,
+            selected: 0,
+        }
+    }
+
+    /// The open conversations, to put one on the item.
+    pub fn for_linking(key: &str, sessions: &[&Session], now: DateTime<Local>) -> Menu {
+        let choices = sessions
+            .iter()
+            .map(|session| Choice::LinkTo {
+                short_id: short_id(&session.session_id).to_string(),
+                label: format!(
+                    "{} · {}",
+                    if session.name.is_empty() {
+                        "untitled"
+                    } else {
+                        &session.name
+                    },
+                    status::session(session, now).text
+                ),
+            })
+            .collect();
+        Menu {
+            key: key.to_string(),
             choices,
             selected: 0,
         }
@@ -92,7 +131,7 @@ mod tests {
             json!([{ "label": "Mail", "url": "https://mail.test/1" }]),
             json!({}),
         );
-        let menu = Menu::for_item(&plain, None, Local::now());
+        let menu = Menu::for_item(&plain, None, false, Local::now());
         assert_eq!(
             menu.choices,
             vec![
@@ -118,16 +157,37 @@ mod tests {
             json!([{ "label": "Linear ACME-1", "url": "https://linear.app/acme/issue/ACME-1" }]),
             json!({}),
         );
-        let menu = Menu::for_item(&ticketed, Some(&session), Local::now());
+        let menu = Menu::for_item(&ticketed, Some(&session), false, Local::now());
         assert!(
             matches!(menu.choices.last(), Some(Choice::TakeOver { state }) if state.contains("needs you"))
         );
         assert!(!menu.choices.contains(&Choice::Ticket), "it has a ticket");
+        let menu = Menu::for_item(&ticketed, None, true, Local::now());
+        assert_eq!(menu.choices[1..], [Choice::Work, Choice::Link]);
+        let untitled = Session {
+            session_id: "a8b8-1".into(),
+            name: String::new(),
+            state: State::Idle,
+            ..session.clone()
+        };
+        assert_eq!(
+            Menu::for_linking("k", &[&session, &untitled], Local::now()).choices,
+            [
+                Choice::LinkTo {
+                    short_id: "s".into(),
+                    label: "k · ⏸ Claude needs you".into()
+                },
+                Choice::LinkTo {
+                    short_id: "a8b8".into(),
+                    label: "untitled · ○ Claude idle".into()
+                }
+            ]
+        );
     }
 
     #[test]
     fn selection_wraps() {
-        let mut menu = Menu::for_item(&item(json!([]), json!({})), None, Local::now());
+        let mut menu = Menu::for_item(&item(json!([]), json!({})), None, false, Local::now());
         assert_eq!(menu.chosen(), Some(&Choice::Work));
         menu.step(-1);
         assert_eq!(menu.chosen(), Some(&Choice::Ticket));

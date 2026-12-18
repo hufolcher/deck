@@ -3,7 +3,7 @@
 
 use crate::agenda::{self, Agenda, Event, PersonDay};
 use crate::config::{Config, Depth, cache_dir, home};
-use crate::connectors::claude::{Claude, Handoff, Session, Started};
+use crate::connectors::claude::{Claude, Handoff, Kind as SessionKind, Session, Started};
 use crate::connectors::shell::System;
 use crate::connectors::{self, Statuses};
 use crate::jobs::{self, Draft, Kind, Message};
@@ -146,8 +146,10 @@ pub struct App {
     pub sessions_error: Option<connectors::Error>,
     /// A first listing came in: later ones can tell what changed.
     sessions_listed: bool,
-    /// Sessions this app started, by item key.
+    /// Sessions this app started or you linked, by item key; the MCP server
+    /// writes them too.
     pub started: Started,
+    started_mtime: Option<SystemTime>,
     status_poll: Poll,
     sessions_poll: Poll,
     pub hits: Hits,
@@ -199,7 +201,8 @@ impl App {
             sessions: Vec::new(),
             sessions_error: None,
             sessions_listed: false,
-            started: Started::load(&Started::path()),
+            started: Started::default(),
+            started_mtime: None,
             status_poll: Poll::default(),
             sessions_poll: Poll::default(),
             hits: Hits::default(),
@@ -260,6 +263,11 @@ impl App {
         if schedule_mtime != self.schedule_mtime {
             self.schedule_mtime = schedule_mtime;
             self.schedule = Schedule::load(&Schedule::path());
+        }
+        let started_mtime = mtime(&Started::path());
+        if started_mtime != self.started_mtime {
+            self.started_mtime = started_mtime;
+            self.started = Started::load(&Started::path());
         }
         let agenda_mtime = mtime(&agenda::path());
         if agenda_mtime != self.agenda_mtime {
@@ -503,6 +511,30 @@ impl App {
             .iter()
             .filter(|session| session.concerns(item, &self.started))
             .collect()
+    }
+
+    /// The open conversations not on this item, yours first, then the newest.
+    fn linkable(&self, item: &Item) -> Vec<&Session> {
+        let mut sessions: Vec<&Session> = self
+            .sessions
+            .iter()
+            .filter(|session| session.state.open() && !session.concerns(item, &self.started))
+            .collect();
+        sessions.sort_by_key(|session| {
+            (
+                matches!(session.kind, SessionKind::Background { .. }),
+                -session.started_at,
+            )
+        });
+        sessions
+    }
+
+    fn link(&mut self, key: &str, short_id: &str) {
+        self.started.link(key, short_id);
+        match self.started.save(&Started::path()) {
+            Ok(()) => self.notify(format!("conversation {short_id} is on {key}"), false),
+            Err(error) => self.notify(format!("link not saved: {error}"), true),
+        }
     }
 
     /// `w`: a background Claude session works on the selected item.
@@ -888,11 +920,13 @@ impl App {
         let Some(item) = self.item().cloned() else {
             return;
         };
-        let session = self
-            .sessions_for(&item)
-            .first()
-            .map(|session| (*session).clone());
-        self.menu = Some(Menu::for_item(&item, session.as_ref(), Local::now()));
+        let menu = Menu::for_item(
+            &item,
+            self.sessions_for(&item).first().copied(),
+            !self.linkable(&item).is_empty(),
+            Local::now(),
+        );
+        self.menu = Some(menu);
     }
 
     fn on_menu_key(&mut self, code: KeyCode) {
@@ -928,6 +962,12 @@ impl App {
             Choice::Open { index, .. } => self.open_link(index),
             Choice::Work => self.start_work(),
             Choice::TakeOver { .. } => self.take_over(),
+            Choice::Link => {
+                self.menu = self
+                    .item()
+                    .map(|item| Menu::for_linking(&item.key, &self.linkable(item), Local::now()))
+            }
+            Choice::LinkTo { short_id, .. } => self.link(&menu.key, &short_id),
             Choice::Ticket => self.start_ticket(),
         }
     }

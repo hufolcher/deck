@@ -46,6 +46,11 @@ Everything below is about `deck todo` unless it says otherwise.
   session stops before anything outward and says what waits on you, and you get
   a desktop notification (`ping`) when it does. The command that opens the
   session goes to the clipboard: deck never opens a window or pane itself.
+- **Work that did not start from the todo.** "Link a running conversation" in
+  the item's actions lists the open ones and puts the one you pick on the item:
+  its badge and actions are then those of a session deck started. From inside a
+  conversation, ask Claude to link it (`todo_link`). A conversation is on one
+  item; linking it again moves it.
 - **Claude manages the todo** through the built-in MCP server (below): it can
   add, close and move items, start work, change settings and plan its own
   runs.
@@ -120,6 +125,7 @@ watches, so an open `deck todo` follows at once.
 |---|---|
 | `todo_list`, `todo_status` | the items; what the connectors and sessions say about one now |
 | `todo_add`, `todo_done`, `todo_reopen`, `todo_move` | change the todo |
+| `todo_link` | put a running conversation, by default the calling one, on an item |
 | `work_start` | start a background Claude session on an item |
 | `schedule_add`, `schedule_list`, `schedule_remove` | plan a refresh or a work session, once (`HH:MM` or RFC 3339) or every N minutes; it runs while `deck todo` is open |
 | `settings_get`, `settings_set` | read and change the settings below |

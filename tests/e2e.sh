@@ -297,6 +297,27 @@ world "w['clipboard'] = ''"
 check "click on the badge copies it too" click "Claude needs you"
 check "the click copied it" bash -c "for i in \$(seq 50); do python3 -I -c \"import json,os,sys; sys.exit('claude attach' not in json.load(open(os.environ['EMULATOR_WORLD'])).get('clipboard',''))\" && exit 0; sleep 0.1; done; exit 1"
 
+# 9b. A conversation started outside the todo, put on an item from its dialog.
+world "w['claude']['sessions'].append({'kind': 'interactive', 'pid': 1, 'sessionId': 'a8b8c8d8-0000', 'name': 'export chat', 'cwd': '/w', 'startedAt': 1, 'status': 'busy'})"
+# The list is read when it opens, the sessions every 10 seconds: open it until it is there.
+offers_export_chat() {
+  local i
+  for ((i = 0; i < 15; i++)); do
+    key Enter
+    click "Link a running conversation" && wait_for "export chat · ● Claude busy" 1 && return 0
+    key Escape
+  done
+  return 1
+}
+key j
+check "a conversation not on the item is offered" offers_export_chat
+check "pick it" click "export chat"
+check "toast says it is linked" wait_for "conversation a8b8c8d8 is on" 5
+check "the item shows its state" wait_for "● Claude busy" 5
+world "w['claude']['sessions'].pop()"
+check "and no longer once it has ended" gone "● Claude busy" 15
+key k
+
 # 10. Ticket: an item without one gets a draft, ⏎ creates it, the item follows.
 key j
 check "item without ticket says so" wait_for "no Linear ticket"
@@ -320,11 +341,15 @@ check "refresh interval saved" grep -q '^refresh_minutes = 60' "$HOME/.config/de
 # 12. Claude manages the todo through the MCP server, while the app is open.
 mcp() {
   python3 -I - "$BIN" "$@" <<'PY'
-import json, subprocess, sys
+import json, os, subprocess, sys
 binary, calls = sys.argv[1], sys.argv[2:]
 lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize",
           "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e"}}},
          {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+# This process plays the conversation that runs the server.
+sessions = os.path.expanduser("~/.claude/sessions")
+os.makedirs(sessions, exist_ok=True)
+json.dump({"sessionId": "b9b9c9d9-0000"}, open(f"{sessions}/{os.getpid()}.json", "w"))
 for index, call in enumerate(calls, 1):
     name, arguments = call.split(" ", 1)
     lines.append({"jsonrpc": "2.0", "id": index, "method": "tools/call",
@@ -340,12 +365,18 @@ answers=$(mcp 'todo_add {"key": "mcp-item", "line": "Added by Claude · from the
               'todo_done {"key": "old-item", "text": "closed by Claude"}' \
               'todo_status {"key": "ACME-1"}' \
               'todo_add {"key": "mcp-item", "line": "again"}' \
-              'settings_set {"ping": "bell", "status_minutes": 1}')
+              'settings_set {"ping": "bell", "status_minutes": 1}' \
+              'todo_link {"key": "mcp-item"}' \
+              'todo_link {"key": "nowhere"}')
 echo "$answers" | sed 's/^/     mcp> /'
 check "mcp: item added shows in the app" wait_for "Added by Claude" 5
 check "mcp: done shows crossed with its reason" wait_for "Clean the old bucket → closed by Claude" 5
 check "mcp: status of an item through the connectors" grep -q "ACME-1 In Progress" <<< "$answers"
 check "mcp: a second add with the same key is refused" grep -q "ERROR an item mcp-item is already in the todo" <<< "$answers"
+check "mcp: the calling conversation linked" grep -q "conversation b9b9c9d9 is on mcp-item" <<< "$answers"
+check "mcp: no such item, no link" grep -q "ERROR no item nowhere in the todo" <<< "$answers"
+world "w['claude']['sessions'].append({'kind': 'interactive', 'pid': 1, 'sessionId': 'b9b9c9d9-0000', 'name': 'own chat', 'cwd': '/w', 'startedAt': 1, 'status': 'busy'})"
+check "mcp: the open app shows the link" bash -c "for i in \$(seq 150); do $T capture-pane -p -t e2e:0 | grep -q 'mcp-item.*⚙' && exit 0; sleep 0.1; done; exit 1"
 check "mcp: settings written to the config" grep -q '^ping = "bell"' "$HOME/.config/deck/config.toml"
 refreshes_before=$(grep -c '"-p", "/daily-todo' "$EMULATOR_LOG" || true)
 soon=$(python3 -I -c "import datetime; print((datetime.datetime.now().astimezone() + datetime.timedelta(seconds=3)).isoformat(timespec='seconds'))")
