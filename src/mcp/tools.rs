@@ -1,7 +1,7 @@
 //! The MCP tools: one typed variant per tool, arguments checked by serde.
 
 use crate::config::{Config, Depth, home};
-use crate::connectors::claude::{Claude, Started};
+use crate::connectors::claude::{self, Claude, Started};
 use crate::connectors::shell::System;
 use crate::connectors::{self};
 use crate::ping::Ping;
@@ -58,6 +58,13 @@ pub struct Move {
     bucket: String,
 }
 
+#[derive(Deserialize)]
+pub struct LinkSession {
+    key: String,
+    /// The conversation that calls when absent.
+    session_id: Option<String>,
+}
+
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum JobName {
@@ -99,6 +106,7 @@ pub enum Call {
     TodoDone(Done),
     TodoReopen(KeyArg),
     TodoMove(Move),
+    TodoLink(LinkSession),
     WorkStart(KeyArg),
     ScheduleAdd(Plan),
     ScheduleList(Nothing),
@@ -216,6 +224,14 @@ pub fn list() -> Listing {
                 "todo_move",
                 "Move an item to another bucket.",
                 schema(json!({ "key": key, "bucket": bucket }), &["key", "bucket"]),
+            ),
+            tool(
+                "todo_link",
+                "Put a running Claude conversation on an item, so the todo shows its state: this conversation unless session_id says another. For work that did not start from the todo. A conversation is on one item; linking it again moves it.",
+                schema(
+                    json!({ "key": key, "session_id": { "type": "string" } }),
+                    &["key"],
+                ),
             ),
             tool(
                 "work_start",
@@ -369,6 +385,7 @@ impl Call {
             Call::TodoMove(Move { key, bucket }) => snapshot::move_item(&key, &bucket)
                 .map(|()| format!("{key} moved to {bucket}"))
                 .into(),
+            Call::TodoLink(LinkSession { key, session_id }) => todo_link(&key, session_id).into(),
             Call::WorkStart(KeyArg { key }) => item(&key)
                 .and_then(|item| {
                     let config = Config::load();
@@ -430,6 +447,20 @@ impl Call {
             Call::SettingsSet(settings) => settings_set(settings).into(),
         }
     }
+}
+
+fn todo_link(key: &str, session_id: Option<String>) -> std::result::Result<String, String> {
+    let key = item(key)?.key;
+    let session_id = session_id
+        .or_else(|| claude::calling_session(&home()))
+        .ok_or("no session_id given, and the calling conversation is not registered")?;
+    let short_id = claude::short_id(&session_id);
+    let mut started = Started::load(&Started::path());
+    started.link(&key, short_id);
+    started
+        .save(&Started::path())
+        .map_err(|error| error.to_string())?;
+    Ok(format!("conversation {short_id} is on {key}"))
 }
 
 fn schedule_add(plan: Plan, now: DateTime<Local>) -> std::result::Result<String, String> {
