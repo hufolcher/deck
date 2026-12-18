@@ -392,15 +392,24 @@ check "outside tmux, work from the dialog" click "Let Claude work on it"
 check "badge for the new session" wait_for "Claude working" 15
 check "work copied the attach command" clipboard_has "&& claude attach 0d802d75"
 
-# 15. No calendar tools: no agenda job, the todo still fills.
+# 15. No calendar tools: no agenda job, the todo still fills, and an earlier
+# day's agenda is not passed off as today's.
 key q
 stop
+python3 -I -c "
+import json, os
+path = os.path.expanduser('~/.cache/daily-todo/agenda.json')
+agenda = json.load(open(path)); agenda['date'] = '2026-11-25'
+json.dump(agenda, open(path, 'w'))"
 CALENDAR_TOOLS='[]'
 config ""
 : > "$EMULATOR_LOG"
 start "$BIN todo; sleep 60"
 check "no calendar tools: the todo still fills" wait_for "Acme: answer the feed question" 10
 key r
+check "no calendar tools: no time from an earlier day" gone "as of" 2
+key Right
+check "no calendar tools: a coworker's day says so" wait_for "no calendar connected" 5
 check "no calendar tools: no agenda job" bash -c "sleep 1; ! grep -q 'calendar events' '$EMULATOR_LOG'"
 
 # 16. A failing job says so and leaves the list alone.

@@ -268,11 +268,16 @@ impl App {
         }
     }
 
+    /// The agenda, unless it is an earlier day's.
+    fn todays_agenda(&self) -> Option<&Agenda> {
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        self.agenda.as_ref().filter(|agenda| agenda.date == today)
+    }
+
     /// Each configured person with today's events. Your own day falls back on
     /// the snapshot's meeting lines while the agenda is missing or old.
     pub fn days(&self) -> Vec<Day> {
-        let today = Local::now().format("%Y-%m-%d").to_string();
-        let agenda = self.agenda.as_ref().filter(|agenda| agenda.date == today);
+        let agenda = self.todays_agenda();
         self.config
             .people
             .iter()
@@ -307,6 +312,8 @@ impl App {
                         error: Some(
                             if self.running.contains_key(&Kind::Agenda) {
                                 "loading…"
+                            } else if self.config.calendar_tools.is_empty() {
+                                "no calendar connected (calendar_tools)"
                             } else {
                                 "no agenda yet"
                             }
@@ -322,8 +329,7 @@ impl App {
     /// How fresh the agenda is, for the day panels: updating now, or as of when.
     pub fn agenda_freshness(&self) -> (String, bool) {
         let as_of = self
-            .agenda
-            .as_ref()
+            .todays_agenda()
             .and_then(|agenda| agenda.at.get(11..16))
             .map(|at| format!("as of {at}"));
         if self.running.contains_key(&Kind::Agenda) {
